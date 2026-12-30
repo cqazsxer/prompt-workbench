@@ -834,7 +834,8 @@
   async function doGenerate() {
     if (!S.global.length && !S.chars.length) { toast('先选标签'); return; }
     const tags = S.global.map(t => ({ tag: t.en, weight: t.w }));
-    const stopWait = toastSticky('生成中…（含本地润色，预计 40-90 秒）');
+    const _pmSel = $('#selPolish') ? $('#selPolish').value : 'api';
+    const stopWait = toastSticky(_pmSel === 'local' ? '生成中…（本地润色，预计 40-90 秒）' : (_pmSel === 'api' ? '生成中…（正在调用 API 润色，通常 3-10 秒）' : '生成中…'));
     try {
       const wantMoss = S.sec.moss !== false;
       const d = await api('/api/generate', {

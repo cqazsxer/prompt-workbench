@@ -268,24 +268,38 @@ def _ollama(sys_p, prompt, model=None, temperature=0.85, num_predict=900):
         return (json.load(f).get("response") or "").strip()
 
 
-def deepseek(sys_p, prompt, max_tokens=1200, temperature=0.85):
+def _chat_url(cfg):
+    """兼容用户填写根地址、带 /v1 的地址或完整 chat/completions 地址。"""
+    base = str(cfg.get("url") or "").strip().rstrip("/")
+    if base.endswith("/chat/completions"):
+        return base
+    if base.endswith("/v1"):
+        return base + "/chat/completions"
+    return base + "/v1/chat/completions"
+
+
+def deepseek(sys_p, prompt, max_tokens=3000, temperature=0.85):
     cfg = _cfg()
     if not cfg.get("url") or not cfg.get("key"):
-        return ""
+        raise RuntimeError("API未配置地址或Key")
     body = {"model": cfg.get("model") or "deepseek-chat",
             "messages": [{"role": "system", "content": sys_p},
                          {"role": "user", "content": prompt}],
             "temperature": temperature, "max_tokens": max_tokens}
-    req = urllib.request.Request(cfg["url"].rstrip("/") + "/v1/chat/completions",
+    req = urllib.request.Request(_chat_url(cfg),
                                  data=json.dumps(body).encode(),
                                  headers={"content-type": "application/json",
                                           "authorization": "Bearer " + cfg["key"]})
     with urllib.request.urlopen(req, timeout=180) as f:
         d = json.load(f)
-    return ((d.get("choices") or [{}])[0].get("message", {}).get("content") or "").strip()
+    msg = (d.get("choices") or [{}])[0].get("message", {})
+    content = (msg.get("content") or "").strip()
+    if not content:
+        raise RuntimeError("API正文为空(可能被思考链耗尽token)")
+    return content
 
 
-def deepseek_chat(sys_p, prompt, max_tokens=600, temperature=0.6):
+def deepseek_chat(sys_p, prompt, max_tokens=3000, temperature=0.6):
     """给 app.py 的其他功能用（提示词解析），保持原有签名。"""
     return deepseek(sys_p, prompt, max_tokens=max_tokens, temperature=temperature)
 
@@ -329,13 +343,15 @@ def expand(text, nsfw=False, use_api=True, guard=""):
     prompt = _ask(text, guard, names)
     sys_p = SYS_EXPAND_FULL if nsfw else SYS_EXPAND_SFW
 
+    api_err = ""
     if use_api:
         try:
             r = deepseek(sys_p, prompt)
             if r and len(r) >= 20:
                 return (polish(r, names, hint) or r), ("api-nsfw" if nsfw else "api-safe")
-        except Exception:
-            pass
+            api_err = "API返回过短"
+        except Exception as e:
+            api_err = str(e)[:60]
 
     # 本地：老流程默认 7b，不够长/被拒再换 3B NSFW 模型；最多两次，取更长的
     target = 260
@@ -357,4 +373,4 @@ def expand(text, nsfw=False, use_api=True, guard=""):
             break
     if best and len(best) >= 20:
         return best, ("ollama-nsfw" if nsfw else "ollama-safe")
-    return raw, "fallback"
+    return raw, ("fallback(" + api_err + ")" if api_err else "fallback")

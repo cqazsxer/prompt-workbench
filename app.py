@@ -7,7 +7,7 @@ from urllib.parse import unquote, urlparse, parse_qs
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 HERE = os.path.dirname(os.path.abspath(__file__))
-PORT = 8901
+PORT = int(os.environ.get("PORT", "8901"))
 
 _cache = {}
 CHARS_PATH = os.path.join(HERE, "custom_chars.json")
@@ -212,7 +212,7 @@ _EXPLICIT_ACTS = ("开裆裤袜", "开裆连裤袜", "开裆内裤", "开裆",
 # 明确的性玩具（A 档）；词库里没收录或 flag 不稳的也硬编码兜住
 _TOY_WORDS = (
     "跳蛋", "假阳具", "肛塞", "拉珠", "口球", "乳夹", "乳铃", "束缚绳", "手铐",
-    "眼罩", "项圈", "触手", "尿道棒", "震动棒", "飞机杯", "避孕套", "按摩棒", "贞操",
+    "遮光眼罩", "触手", "尿道棒", "震动棒", "飞机杯", "避孕套", "按摩棒", "贞操",
 )
 
 _EXPLICIT_MARK_RX = re.compile("|".join(
@@ -524,7 +524,8 @@ def api_expand(text, nsfw=False):
         ],
         "temperature": 0.7, "max_tokens": 900,
     }
-    req = urllib.request.Request(cfg["url"].rstrip("/") + "/v1/chat/completions",
+    import expand_mod as _em_u
+    req = urllib.request.Request(_em_u._chat_url(cfg),
                                  data=json.dumps(body).encode(),
                                  headers={"content-type": "application/json",
                                           "authorization": "Bearer " + cfg["key"]})
@@ -786,6 +787,11 @@ class H(BaseHTTPRequestHandler):
                 out, engine = expand_mod.expand(text, nsfw=nsfw_on, use_api=use_api, guard=guard)
             except Exception as e:
                 out, engine = "", "error:" + str(e)[:80]
+            # 先做 SFW 清洗再做骨架矫正：避免删句把「名字：」前缀删掉后无法归位
+            filtered = 0
+            if not nsfw_on:
+                if out:
+                    out, filtered = sanitize_nsfw_text(out)
             # 骨架矫正：只保留表头声明的角色段，缺的按解析结果补一句，首行固定为完整名单
             try:
                 if out and _hdr_names:
@@ -810,22 +816,23 @@ class H(BaseHTTPRequestHandler):
                         out = "\n".join(_new)
             except Exception:
                 pass
-            filtered = 0
-            if not nsfw_on:
-                if out:
-                    out, filtered = sanitize_nsfw_text(out)
-                if not out:
-                    out, _ = sanitize_nsfw_text(text)
+            if not nsfw_on and not out:
+                out, _ = sanitize_nsfw_text(text)
                 if not out:
                     out = _SFW_EMPTY
             self._send(200, json.dumps({"expanded": out or text, "engine": engine,
                                         "local": not use_api, "guard": guard,
                                         "filtered": filtered}, ensure_ascii=False))
         elif p == "/api/config":
-            cfg = {"url": str(data.get("url") or ""), "model": str(data.get("model") or ""),
-                   "key": str(data.get("key") or "")}
+            _prev = load_cfg()
+            _k = str(data.get("key") or "").strip()
+            if not _k or "…" in _k or "..." in _k:
+                _k = str(_prev.get("key") or "")
+            cfg = {"url": str(data.get("url") or _prev.get("url") or "").strip(),
+                   "model": str(data.get("model") or _prev.get("model") or "").strip(),
+                   "key": _k}
             json.dump(cfg, open(CFG_PATH, "w", encoding="utf-8"), ensure_ascii=False, indent=1)
-            self._send(200, json.dumps({"ok": True}, ensure_ascii=False))
+            self._send(200, json.dumps({"ok": True, "key_set": bool(_k)}, ensure_ascii=False))
         elif p == "/api/chars":
             _a = data.get("app") or {}
             _zh = str(data.get("zh") or "").strip()
@@ -954,7 +961,7 @@ class H(BaseHTTPRequestHandler):
                                   "不要写任何成人、裸露、性相关内容，不要解释，直接输出正文。"
                                   "【硬约束】不得新增、删除或替换用户已写的服装、发色、瞳色、道具、姿势；"
                                   "与已选标签冲突时以标签为准，只能润色语句。")
-                        ap = _em.deepseek_chat(sp, res["moss"], max_tokens=700)
+                        ap = _em.deepseek_chat(sp, res["moss"], max_tokens=3000)
                         try:
                             open(os.path.join(HERE, "polish_log.txt"), "a", encoding="utf-8").write(
                                 "APIRET len=%d head=%r\n" % (len(ap or ""), (ap or "")[:80]))

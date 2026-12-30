@@ -178,9 +178,19 @@ def parse_text(text):
         # 只有「场景/服装/百合/内裤」这类标签行，没有真实角色 → 不硬凑角色
         chars = []
     else:
-        names = [(e["zh"], e) for e in lib if e.get("cat") == "角色" and e["zh"] in text]
+        # 散文兜底：单字角色名（光/月/空等）极易误中「阳光/月光/天空」，自动识别限 >=2 字；
+        # 单字角色可通过「名字：描述」或表头显式指定。长名优先且字符区间不重叠，避免长名再拆出短别名。
+        names = [(e["zh"], e) for e in lib if e.get("cat") == "角色" and len(e.get("zh") or "") >= 2 and e["zh"] in text]
         names.sort(key=lambda x: -len(x[0]))
+        used = [False] * len(text)
         for nm, e in names:
+            pos = text.find(nm)
+            while pos >= 0 and used[pos]:
+                pos = text.find(nm, pos + 1)
+            if pos < 0:
+                continue
+            for k in range(pos, pos + len(nm)):
+                used[k] = True
             segs = [s for s in re.split(r"[。\n]", text) if nm in s]
             body = "，".join(segs)
             chars.append(_mk(nm, body))
